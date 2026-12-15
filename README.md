@@ -1,2 +1,102 @@
-# AI-Generated Content Detector
-Project for DuHacks Hackathon
+# Veritas — AI Content Detection Platform
+
+Full-stack platform that estimates whether text or documents are human-written or AI-generated.
+Cinematic WebGL landing page, authenticated dashboard, sentence-level detection, document upload
+(PDF/DOCX/TXT), history, analytics and downloadable PDF reports.
+
+> AI detection is **probabilistic**. Scores come straight from the classifier, are not calibrated
+> confidence values, and are not proof of authorship.
+
+## Architecture
+
+```
+frontend/  React 19 + Vite 6 + Tailwind 4 · React Router · Framer Motion · GSAP · Recharts · Three.js (React Three Fiber)
+backend/   FastAPI · SQLAlchemy 2 + psycopg 3 + Alembic on **Neon serverless PostgreSQL** · PyJWT · ReportLab
+           Hugging Face model (local, CPU) or GPTZero API as the detection provider
+```
+
+How an analysis works: `POST /analyses` validates the text, inserts a `detection_history` row with `status=processing`
+and returns immediately; a background worker (the text lives only in memory) splits sentences, scores word-weighted
+chunks (overall score), scores each sentence of >= 8 words individually, and writes the real pipeline stage to the row.
+The UI polls `GET /analyses/{id}`, so progress steps reflect the server's actual stage. Failures are recorded as `failed`.
+
+### Data & privacy model (Neon is the only persistent store)
+
+Tables (created by Alembic migration `0001`): `users`, `user_settings`, `detection_history`, `generated_reports`.
+UUID primary keys, foreign keys with `ON DELETE CASCADE`, CHECK constraints and indexes on (user, created_at / result / status).
+All dashboard and analytics numbers are SQL aggregates over `detection_history` - no counters are stored.
+
+- **No file storage.** Uploads are validated (extension, size, magic bytes), written to a per-request temp directory
+  (`tempfile.TemporaryDirectory`, generated filename), extracted, and the directory is deleted in all cases, including errors.
+  Only the filename (optional metadata), statistics and results are saved. Nothing is sent to S3/Cloudinary/Firebase.
+- **Text is not retained by default.** Per-sentence scores are stored by character offset without sentence text. Users can opt in
+  to "Retain analyzed text" in Settings (`user_settings.privacy_preferences.retain_text`), which fills `detection_history.retained_text`.
+- **PDF reports are generated on request in memory** and returned with `Cache-Control: no-store`; only a metadata row is written
+  to `generated_reports`. Password-reset tokens are stateless signed JWTs (no table).
+- Connection pooling: SQLAlchemy `QueuePool` (pre-ping, recycle) against Neon's pooled (`-pooler`) endpoint.
+
+## Setup
+
+Requirements: Python 3.10+, Node 18+, a Neon database (https://neon.tech). The first start downloads the model (~500 MB) from Hugging Face; the first analysis after boot waits for the model to load (watch `model_loaded` in `/health`).
+
+```bash
+# Backend
+cd backend
+echo 'DATABASE_URL=postgresql://USER:PASS@HOST/neondb?sslmode=require' > .env   # your Neon connection string
+python -m venv .venv && .venv/Scripts/activate      # Linux/macOS: source .venv/bin/activate
+pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
+uvicorn main:app --port 8000                         # applies migrations on startup; docs at http://localhost:8000/docs
+
+# Frontend
+cd frontend
+npm install
+npm run dev                                          # http://localhost:5173
+```
+
+## Environment variables
+
+Backend: `DATABASE_URL` (**required**, Neon connection string; set in `backend/.env`, never exposed to the frontend), `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `UPLOAD_TMP_DIR`, `SECRET_KEY` (JWT signing; if unset a
+key is generated into `backend/.secret_key` — **set it explicitly in production**), `ACCESS_TOKEN_MINUTES`,
+`DETECTOR_PROVIDER` (`local` | `gptzero`), `MODEL_NAME` (default `Hello-SimpleAI/chatgpt-detector-roberta`),
+`GPTZERO_API_KEY`, `MIN_WORDS` (40), `MAX_CHARS` (60000), `MAX_UPLOAD_MB` (10), `AI_THRESHOLD` (0.70),
+`HUMAN_THRESHOLD` (0.30), `CORS_ORIGINS`, `FRONTEND_URL`.
+Frontend: `VITE_API_URL` (default `http://localhost:8000`). No secrets are ever shipped to the browser.
+
+## API (all except auth/health/legacy require `Authorization: Bearer <token>`)
+
+| Method & path | Purpose |
+|---|---|
+| `POST /auth/register`, `/auth/login` | Create account / sign in → `{token, user}` |
+| `POST /auth/forgot-password`, `/auth/reset-password` | Password recovery (see limitations) |
+| `GET/PATCH /users/me`, `POST /users/me/password` | Profile and password |
+| `PUT /users/me/settings` | Notifications, privacy, retention, appearance |
+| `DELETE /users/me/data`, `DELETE /users/me` | Delete history / account |
+| `POST /analyses` | Start analysis (202) |
+| `POST /analyses/extract` | Upload + extract PDF/DOCX/TXT (multipart `file`) |
+| `GET /analyses` | History: `q, category, status, source, date_from, date_to, sort, order, page, page_size` |
+| `GET/DELETE /analyses/{id}` | Detail / delete (owner only) |
+| `GET /analyses/{id}/report.pdf` | PDF generated on the fly (not stored) |
+| `GET /stats/overview?days=` | Dashboard KPIs, series, recent activity |
+| `GET /stats/analytics?date_from&date_to&granularity=day\|week\|month` | Analytics |
+| `GET /health` | Provider, model status, limits |
+| `POST /detection/check`, `POST /behavior/analyze` | Original stateless endpoints (kept, bugs fixed) |
+
+## Deployment
+
+Serve the backend with `uvicorn main:app --host 0.0.0.0 --port 8000` (or gunicorn+uvicorn workers) behind
+HTTPS, set `SECRET_KEY`, `DATABASE_URL` `CORS_ORIGINS` and `FRONTEND_URL`. Build the
+frontend with `VITE_API_URL=https://api.example.com npm run build` and host `frontend/dist` on any static host
+with SPA fallback to `index.html`. Each worker loads its own copy of the model (~1 GB RAM).
+
+## Known limitations
+
+- The default model was trained on ChatGPT-era text; it can miss newer LLMs and mislabel formal or non-native writing.
+  Short sentences (< 8 words) are not scored individually; sentence scores are less reliable than overall scores.
+- The model is two-class, so "human likelihood" is 1 − AI likelihood. No calibrated confidence is shown.
+- Password-reset emails need `SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASSWORD/SMTP_FROM`; without them the link is printed to the server log.
+- Scanned/image-only PDFs have no extractable text (no OCR). The GPTZero provider is wired but untested without a key.
+- Background analysis runs in-process; a server restart marks in-flight analyses as failed.
+- Because text is not retained by default, reopening an old analysis shows scores and per-sentence counts but not highlighted text; original files can never be re-downloaded.
+- Migrations: `cd backend && alembic upgrade head` (also run automatically at startup); create new ones with `alembic revision --autogenerate`.
+- The original exam-proctoring demo UI (webcam/typing monitor) targeted nonexistent endpoints and was replaced; the
+  `/behavior/analyze` backend endpoint remains.

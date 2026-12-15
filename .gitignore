@@ -1,12 +1,10 @@
-# Python
-__pycache__/
+node_modules
+dist
+.venv
+__pycache__
 *.pyc
-
-# Node
-node_modules/
-
-# Vite
-.vite/
-
-# Environment
+backend/detector.db
+backend/.secret_key
+*.log
+backend/.env
 .env
