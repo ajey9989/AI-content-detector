@@ -111,3 +111,5 @@ To regenerate the ONNX model: `pip install -r requirements-torch.txt`, run `scri
 - Migrations: `cd backend && alembic upgrade head` (also run automatically at startup); create new ones with `alembic revision --autogenerate`.
 - The original exam-proctoring demo UI (webcam/typing monitor) targeted nonexistent endpoints and was replaced; the
   `/behavior/analyze` backend endpoint remains.
+
+_Auto-deploys: pushes to `main` deploy both Vercel projects (veritas-api from `backend/`, veritas-app from `frontend/`)._
