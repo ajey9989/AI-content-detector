@@ -16,13 +16,14 @@ export default function Documents() {
   const input = useRef(null);
   const resultRef = useRef(null);
   const [limits, setLimits] = useState({ max_upload_mb: 10, min_words: 40 });
+  const [sync, setSync] = useState(false);
   const [file, setFile] = useState(null);
   const [drag, setDrag] = useState(false);
   const [up, setUp] = useState({ status: "idle", progress: 0, data: null, error: null }); // idle|uploading|extracting|ready|error
   const runner = useAnalysisRunner({
     onDone: (a) => { if (user.settings.notifications.analysis_complete) toast.success(`Document analyzed — ${Math.round(a.ai_probability * 100)}% AI likelihood.`); setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth" }), 150); },
   });
-  useEffect(() => { document.title = "Document Analysis — Veritas"; api.health().then((h) => setLimits({ max_upload_mb: h.max_upload_mb, min_words: h.min_words })).catch(() => {}); }, []);
+  useEffect(() => { document.title = "Document Analysis — Veritas"; api.health().then((h) => { setLimits({ max_upload_mb: h.max_upload_mb, min_words: h.min_words }); setSync(h.analysis_mode === "sync"); }).catch(() => {}); }, []);
 
   const reset = () => { setFile(null); setUp({ status: "idle", progress: 0, data: null, error: null }); runner.reset(); if (input.current) input.current.value = ""; };
 
@@ -50,7 +51,7 @@ export default function Documents() {
     <div>
       <PageHeader title="Document Analysis" subtitle="Upload a PDF, DOCX or TXT file. We extract the text, show you a preview, then analyze it." />
       <Card className="relative p-4 md:p-6">
-        {busy && <ScanOverlay stage={runner.stage} label="Analyzing document" />}
+        {busy && <ScanOverlay stage={runner.stage} label="Analyzing document" indeterminate={sync} />}
         {!file ? (
           <div role="button" tabIndex={0} aria-label="Upload a document" onClick={() => input.current.click()} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && input.current.click()}
             onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={onDrop}

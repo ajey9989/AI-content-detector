@@ -10,3 +10,4 @@ backend/.env
 .env
 frontend/.env
 DEPLOY-ENV.local.md
+dist-test

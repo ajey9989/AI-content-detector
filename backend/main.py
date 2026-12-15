@@ -17,17 +17,19 @@ from services import ai_detector
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    cfg = Config(str(Path(__file__).parent / "alembic.ini"))
-    cfg.set_main_option("script_location", str(Path(__file__).parent / "migrations"))
-    command.upgrade(cfg, "head")  # apply migrations to Neon on startup
-    db = SessionLocal()
-    try:  # analyses interrupted by a restart can never finish: mark them failed honestly
-        n = db.query(Analysis).filter(Analysis.status == "processing").update(
-            {"status": "failed", "stage": "failed", "error": "Interrupted by server restart", "completed_at": datetime.now(timezone.utc)})
-        db.commit()
-    finally:
-        db.close()
-    ai_detector.preload()
+    if config.RUN_MIGRATIONS:  # long-running servers apply migrations on startup; serverless relies on `alembic upgrade head`
+        cfg = Config(str(Path(__file__).parent / "alembic.ini"))
+        cfg.set_main_option("script_location", str(Path(__file__).parent / "migrations"))
+        command.upgrade(cfg, "head")
+    if not config.SERVERLESS:
+        db = SessionLocal()
+        try:  # analyses interrupted by a restart can never finish: mark them failed honestly
+            db.query(Analysis).filter(Analysis.status == "processing").update(
+                {"status": "failed", "stage": "failed", "error": "Interrupted by server restart", "completed_at": datetime.now(timezone.utc)})
+            db.commit()
+        finally:
+            db.close()
+        ai_detector.preload()
     yield
 
 
@@ -53,7 +55,8 @@ def health():
     d = ai_detector.get_detector()
     return {"status": "ok", "provider": d.provider, "model": d.model_name, "model_loaded": d.loaded,
             "model_error": d.load_error, "min_words": config.MIN_WORDS, "max_chars": config.MAX_CHARS,
-            "max_upload_mb": config.MAX_UPLOAD_MB}
+            "max_upload_mb": config.MAX_UPLOAD_MB,
+            "analysis_mode": "sync" if config.ANALYSIS_SYNC else "async"}
 
 
 if __name__ == "__main__":

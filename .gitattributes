@@ -1,0 +1,3 @@
+backend/models/** -text
+*.part1 binary
+*.part2 binary

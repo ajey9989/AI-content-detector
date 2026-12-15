@@ -156,6 +156,62 @@ class LocalDetector:
         }
 
 
+# ---------------------------------------------------------------- ONNX (int8, no PyTorch)
+class OnnxDetector(LocalDetector):
+    """Same classifier exported to a quantized ONNX graph: ~125 MB, runs on onnxruntime. Used on Vercel."""
+    provider = "onnx"
+
+    def __init__(self):
+        super().__init__()
+        self.model_name = config.MODEL_NAME + " (ONNX int8)"
+        self._np = None
+
+    def load(self):
+        with self._lock:
+            if self._model is not None:
+                return
+            try:
+                import json
+
+                import numpy as np
+                import onnxruntime as ort
+                from tokenizers import Tokenizer
+
+                d = config.ONNX_DIR
+                parts = sorted(d.glob("model_int8.onnx.part*"))
+                blob = b"".join(p.read_bytes() for p in parts) if parts else (d / "model_int8.onnx").read_bytes()
+                opts = ort.SessionOptions()
+                opts.log_severity_level = 3
+                self._model = ort.InferenceSession(blob, opts, providers=["CPUExecutionProvider"])
+                self._tok = Tokenizer.from_file(str(d / "tokenizer.json"))
+                self._tok.enable_truncation(512)
+                self._tok.enable_padding(pad_id=1, pad_token="<pad>")
+                id2label = {int(k): str(v).lower() for k, v in json.load(open(d / "meta.json"))["id2label"].items()}
+                ai_ids = [i for i, l in id2label.items() if "human" not in l and any(k in l for k in ("chatgpt", "ai", "fake", "machine", "generated"))]
+                self._ai_idx = ai_ids[0] if ai_ids else 1
+                self._np = np
+                self.load_error = None
+            except Exception as e:
+                self.load_error = f"{type(e).__name__}: {e}"
+                raise
+
+    def _score(self, texts: list[str], batch_size: int = 16) -> list[float]:
+        np = self._np
+        order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
+        probs = [0.0] * len(texts)
+        for b in range(0, len(order), batch_size):
+            idx = order[b:b + batch_size]
+            enc = self._tok.encode_batch([texts[i] for i in idx])
+            ids = np.array([e.ids for e in enc], dtype=np.int64)
+            mask = np.array([e.attention_mask for e in enc], dtype=np.int64)
+            logits = self._model.run(None, {"input_ids": ids, "attention_mask": mask})[0]
+            e = np.exp(logits - logits.max(-1, keepdims=True))
+            p = (e / e.sum(-1, keepdims=True))[:, self._ai_idx]
+            for i, v in zip(idx, p.tolist()):
+                probs[i] = float(v)
+        return probs
+
+
 # ---------------------------------------------------------------- GPTZero
 class GPTZeroDetector:
     provider = "gptzero"
@@ -199,17 +255,18 @@ class GPTZeroDetector:
 
 
 _local = LocalDetector()
+_onnx = OnnxDetector()
 _gptzero = GPTZeroDetector()
 
 
 def get_detector():
-    return _gptzero if config.DETECTOR_PROVIDER == "gptzero" else _local
+    return {"gptzero": _gptzero, "local": _local}.get(config.DETECTOR_PROVIDER, _onnx)
 
 
 def preload():
     """Warm the model in a background thread at startup."""
     d = get_detector()
-    if d.provider == "local":
+    if d.provider in ("local", "onnx") and not config.SERVERLESS:
         def _run():
             try:
                 d.load()

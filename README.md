@@ -44,7 +44,7 @@ Requirements: Python 3.10+, Node 18+, a Neon database (https://neon.tech). The f
 cd backend
 echo 'DATABASE_URL=postgresql://USER:PASS@HOST/neondb?sslmode=require' > .env   # your Neon connection string
 python -m venv .venv && .venv/Scripts/activate      # Linux/macOS: source .venv/bin/activate
-pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
+pip install -r requirements.txt   # lean set; PyTorch is optional (requirements-torch.txt)
 uvicorn main:app --port 8000                         # applies migrations on startup; docs at http://localhost:8000/docs
 
 # Frontend
@@ -57,7 +57,7 @@ npm run dev                                          # http://localhost:5173
 
 Backend: `DATABASE_URL` (**required**, Neon connection string; set in `backend/.env`, never exposed to the frontend), `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `UPLOAD_TMP_DIR`, `SECRET_KEY` (JWT signing; if unset a
 key is generated into `backend/.secret_key` — **set it explicitly in production**), `ACCESS_TOKEN_MINUTES`,
-`DETECTOR_PROVIDER` (`local` | `gptzero`), `MODEL_NAME` (default `Hello-SimpleAI/chatgpt-detector-roberta`),
+`DETECTOR_PROVIDER` (`onnx` default | `local` PyTorch | `gptzero`), `MODEL_NAME` (default `Hello-SimpleAI/chatgpt-detector-roberta`),
 `GPTZERO_API_KEY`, `MIN_WORDS` (40), `MAX_CHARS` (60000), `MAX_UPLOAD_MB` (10), `AI_THRESHOLD` (0.70),
 `HUMAN_THRESHOLD` (0.30), `CORS_ORIGINS`, `FRONTEND_URL`.
 Frontend: `VITE_API_URL` (default `http://localhost:8000`). No secrets are ever shipped to the browser.
@@ -81,19 +81,24 @@ Frontend: `VITE_API_URL` (default `http://localhost:8000`). No secrets are ever 
 | `GET /health` | Provider, model status, limits |
 | `POST /detection/check`, `POST /behavior/analyze` | Original stateless endpoints (kept, bugs fixed) |
 
-## Deployment (Vercel frontend + container backend)
+## Deployment: two Vercel projects (frontend + backend)
 
-Vercel only hosts the **frontend**: the backend loads a ~500 MB PyTorch model and runs background analysis threads, which do not
-fit serverless limits. Deploy the API as a container (Render, Railway, Fly.io...) pointing at the same Neon database.
+Both run on Vercel. To fit serverless limits the backend uses a **quantized ONNX export of the same detector** (`backend/models/detector`,
+~125 MB, stored as two <100 MB parts, run by `onnxruntime`, no PyTorch). Max difference vs the PyTorch model on test texts: 0.016 probability.
+Estimated bundle ~350-390 MB, inside Vercel's 500 MB Python limit.
 
-1. **Backend** - `render.yaml` / `backend/Dockerfile` are provided (the model is baked into the image; needs ~1 GB RAM).
-   Set `DATABASE_URL` (Neon pooled string), `SECRET_KEY`, `CORS_ORIGINS` (your Vercel URL), `CORS_ORIGIN_REGEX=https://.*\.vercel\.app`,
-   `FRONTEND_URL`. Migrations run automatically on startup. Verify at `https://<api>/health`.
-2. **Frontend** - import the repo in Vercel, set **Root Directory = `frontend`** (framework Vite; `vercel.json` adds SPA rewrites and
-   headers) and the env var `VITE_API_URL=https://<api-host>` (build-time). Redeploy after changing it.
-3. Add the Vercel URL to the backend's `CORS_ORIGINS`/`FRONTEND_URL` and redeploy the backend.
+1. **Backend project**: import the repo, **Root Directory = `backend`**, preset *Other*. `backend/vercel.json` + `backend/api/index.py` expose the
+   FastAPI app. Env vars: `DATABASE_URL` (Neon pooled string), `SECRET_KEY`, `CORS_ORIGINS`, `CORS_ORIGIN_REGEX=https://.*\.vercel\.app`, `FRONTEND_URL`.
+   Check `https://<backend>/health` -> `provider: onnx`, `analysis_mode: sync`.
+2. **Frontend project**: **Root Directory = `frontend`**, preset *Vite*, env var `VITE_API_URL=https://<backend>.vercel.app` (build-time).
+3. Add the frontend URL to the backend's `CORS_ORIGINS`/`FRONTEND_URL` and redeploy the backend.
 
-Never commit `.env`; enter secrets in the hosts' dashboards.
+On Vercel the code switches automatically to serverless defaults: analysis runs **inside the request** (functions are frozen after responding),
+uploads are capped at **4 MB** (Vercel's 4.5 MB request-body limit), DB pool is 1 connection (use Neon's `-pooler` host), migrations are not run at
+startup (run `cd backend && alembic upgrade head` from your machine), and `maxDuration` is 60 s. Never commit `.env`; enter secrets in Vercel.
+Any container host (Docker file included) also works: `docker build backend`.
+
+To regenerate the ONNX model: `pip install -r requirements-torch.txt`, run `scripts/export_onnx.py`, then split `model_int8.onnx` into two parts (`.part1/.part2`).
 
 ## Known limitations
 
@@ -102,7 +107,7 @@ Never commit `.env`; enter secrets in the hosts' dashboards.
 - The model is two-class, so "human likelihood" is 1 − AI likelihood. No calibrated confidence is shown.
 - Password-reset emails need `SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASSWORD/SMTP_FROM`; without them the link is printed to the server log.
 - Scanned/image-only PDFs have no extractable text (no OCR). The GPTZero provider is wired but untested without a key.
-- Background analysis runs in-process; a server restart marks in-flight analyses as failed.
+- On Vercel, cold starts add a few seconds (model load), analyses are limited by the 60 s function duration, and uploads by 4 MB. Locally, background analysis runs in-process; a server restart marks in-flight analyses as failed.
 - Because text is not retained by default, reopening an old analysis shows scores and per-sentence counts but not highlighted text; original files can never be re-downloaded.
 - Migrations: `cd backend && alembic upgrade head` (also run automatically at startup); create new ones with `alembic revision --autogenerate`.
 - The original exam-proctoring demo UI (webcam/typing monitor) targeted nonexistent endpoints and was replaced; the

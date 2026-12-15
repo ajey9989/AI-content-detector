@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -82,6 +82,10 @@ def create_analysis(data: AnalysisIn, bg: BackgroundTasks, user: User = Depends(
     db.add(a)
     db.commit()
     purge_expired(db, user)
+    if config.ANALYSIS_SYNC:  # serverless: finish inside the request (background work would be frozen)
+        _run_analysis(a.id, text)
+        db.refresh(a)
+        return JSONResponse(analysis_summary(a), status_code=201)
     bg.add_task(_run_analysis, a.id, text)
     return analysis_summary(a)
 

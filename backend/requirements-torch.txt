@@ -1,0 +1,6 @@
+# Optional: PyTorch provider (DETECTOR_PROVIDER=local) and the ONNX export script (scripts/export_onnx.py)
+-r requirements.txt
+torch>=2.3
+transformers>=4.44
+onnx
+onnxscript

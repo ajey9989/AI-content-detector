@@ -69,13 +69,13 @@ export function ProgressSteps({ stage }) {
 }
 
 /** Scanning overlay shown while a request is genuinely in flight. */
-export function ScanOverlay({ stage, label = "Analyzing" }) {
+export function ScanOverlay({ stage, label = "Analyzing", indeterminate = false }) {
   return (
     <div className="glass absolute inset-0 z-10 flex flex-col items-center justify-center gap-6 overflow-hidden !rounded-2xl !bg-ink/80 p-6">
       <div className="scanline" />
       <div className="relative"><div className="absolute inset-0 animate-ping rounded-full bg-violet/30" /><div className="relative grid h-14 w-14 place-items-center rounded-full border border-violet/50 bg-navy"><Loader2 className="h-6 w-6 animate-spin text-cyan" /></div></div>
       <p className="font-display text-xl font-semibold">{label}</p>
-      <ProgressSteps stage={stage} />
+      {indeterminate ? <p className="max-w-xs text-center text-sm text-muted">Running the detection model on the server. This usually takes a few seconds.</p> : <ProgressSteps stage={stage} />}
     </div>
   );
 }
