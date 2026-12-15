@@ -32,7 +32,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Veritas AI Content Detection Platform", version="2.0.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_credentials=True,
+app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_origin_regex=config.CORS_ORIGIN_REGEX, allow_credentials=True,
                    allow_methods=["*"], allow_headers=["*"])
 
 app.include_router(auth.router, prefix="/auth", tags=["Auth"])

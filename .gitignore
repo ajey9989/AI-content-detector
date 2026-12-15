@@ -9,3 +9,4 @@ backend/.secret_key
 backend/.env
 .env
 frontend/.env
+DEPLOY-ENV.local.md

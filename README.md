@@ -42,7 +42,7 @@ Requirements: Python 3.10+, Node 18+, a Neon database (https://neon.tech). The f
 ```bash
 # Backend
 cd backend
-cp .env.example .env   # then put your Neon connection string and a SECRET_KEY in it
+echo 'DATABASE_URL=postgresql://USER:PASS@HOST/neondb?sslmode=require' > .env   # your Neon connection string
 python -m venv .venv && .venv/Scripts/activate      # Linux/macOS: source .venv/bin/activate
 pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
 uvicorn main:app --port 8000                         # applies migrations on startup; docs at http://localhost:8000/docs
@@ -81,12 +81,19 @@ Frontend: `VITE_API_URL` (default `http://localhost:8000`). No secrets are ever 
 | `GET /health` | Provider, model status, limits |
 | `POST /detection/check`, `POST /behavior/analyze` | Original stateless endpoints (kept, bugs fixed) |
 
-## Deployment
+## Deployment (Vercel frontend + container backend)
 
-Serve the backend with `uvicorn main:app --host 0.0.0.0 --port 8000` (or gunicorn+uvicorn workers) behind
-HTTPS, set `SECRET_KEY`, `DATABASE_URL` `CORS_ORIGINS` and `FRONTEND_URL`. Build the
-frontend with `VITE_API_URL=https://api.example.com npm run build` and host `frontend/dist` on any static host
-with SPA fallback to `index.html`. Each worker loads its own copy of the model (~1 GB RAM).
+Vercel only hosts the **frontend**: the backend loads a ~500 MB PyTorch model and runs background analysis threads, which do not
+fit serverless limits. Deploy the API as a container (Render, Railway, Fly.io...) pointing at the same Neon database.
+
+1. **Backend** - `render.yaml` / `backend/Dockerfile` are provided (the model is baked into the image; needs ~1 GB RAM).
+   Set `DATABASE_URL` (Neon pooled string), `SECRET_KEY`, `CORS_ORIGINS` (your Vercel URL), `CORS_ORIGIN_REGEX=https://.*\.vercel\.app`,
+   `FRONTEND_URL`. Migrations run automatically on startup. Verify at `https://<api>/health`.
+2. **Frontend** - import the repo in Vercel, set **Root Directory = `frontend`** (framework Vite; `vercel.json` adds SPA rewrites and
+   headers) and the env var `VITE_API_URL=https://<api-host>` (build-time). Redeploy after changing it.
+3. Add the Vercel URL to the backend's `CORS_ORIGINS`/`FRONTEND_URL` and redeploy the backend.
+
+Never commit `.env`; enter secrets in the hosts' dashboards.
 
 ## Known limitations
 

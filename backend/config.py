@@ -48,6 +48,7 @@ UPLOAD_TMP_DIR = os.getenv("UPLOAD_TMP_DIR", "") or None  # where per-request te
 CORS_ORIGINS = [o.strip() for o in os.getenv(
     "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4174"
 ).split(",") if o.strip()]
+CORS_ORIGIN_REGEX = os.getenv("CORS_ORIGIN_REGEX", "") or None  # e.g. https://.*\.vercel\.app for preview deployments
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
 
 SMTP_HOST = os.getenv("SMTP_HOST", "")
