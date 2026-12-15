@@ -87,8 +87,7 @@ Both run on Vercel. To fit serverless limits the backend uses a **quantized ONNX
 ~125 MB, stored as two <100 MB parts, run by `onnxruntime`, no PyTorch). Max difference vs the PyTorch model on test texts: 0.016 probability.
 Estimated bundle ~350-390 MB, inside Vercel's 500 MB Python limit.
 
-1. **Backend project**: import the repo, **Root Directory = `backend`**, preset *Other*. `backend/vercel.json` + `backend/api/index.py` expose the
-   FastAPI app. Env vars: `DATABASE_URL` (Neon pooled string), `SECRET_KEY`, `CORS_ORIGINS`, `CORS_ORIGIN_REGEX=https://.*\.vercel\.app`, `FRONTEND_URL`.
+1. **Backend project**: import the repo, **Root Directory = `backend`**, preset *Other*. Vercel auto-detects the FastAPI app (`main.py`); `backend/vercel.json` sets the 60 s duration. Env vars: `DATABASE_URL` (Neon pooled string), `SECRET_KEY`, `CORS_ORIGINS`, `CORS_ORIGIN_REGEX=https://.*\.vercel\.app`, `FRONTEND_URL`.
    Check `https://<backend>/health` -> `provider: onnx`, `analysis_mode: sync`.
 2. **Frontend project**: **Root Directory = `frontend`**, preset *Vite*, env var `VITE_API_URL=https://<backend>.vercel.app` (build-time).
 3. Add the frontend URL to the backend's `CORS_ORIGINS`/`FRONTEND_URL` and redeploy the backend.

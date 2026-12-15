@@ -5,3 +5,6 @@ __pycache__
 .hf
 scripts
 Dockerfile
+.env.local
+.vercel
+models/*.tmp
