@@ -42,7 +42,7 @@ Requirements: Python 3.10+, Node 18+, a Neon database (https://neon.tech). The f
 ```bash
 # Backend
 cd backend
-echo 'DATABASE_URL=postgresql://USER:PASS@HOST/neondb?sslmode=require' > .env   # your Neon connection string
+cp .env.example .env   # then put your Neon connection string and a SECRET_KEY in it
 python -m venv .venv && .venv/Scripts/activate      # Linux/macOS: source .venv/bin/activate
 pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
 uvicorn main:app --port 8000                         # applies migrations on startup; docs at http://localhost:8000/docs

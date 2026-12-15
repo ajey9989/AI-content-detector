@@ -8,3 +8,4 @@ backend/.secret_key
 *.log
 backend/.env
 .env
+frontend/.env
